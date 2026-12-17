@@ -7,48 +7,184 @@ vignette: >
   %\VignetteEncoding{UTF-8}
 ---
 
-## Analysis metadata lost in the stacked-data route
 
-The [analysis comparison](analyse2-binary.html) reproduces this issue with
-20 imputations of 100 subjects at two visits. Direct `analyse()` followed by
-`pool()` reports odds ratios. `analyse_mi_data()` followed by `pool()` reports
-log odds ratios and drops contrast and visit metadata. This can silently change
-reporting units. The underlying log odds estimates agree. Use the direct
-`analyse(imp, fun = binary_logistic, vars = vars)` route when native odds-ratio
-reporting is required. Utility construction of the analysis object needs to
-preserve the binary analysis metadata.
+The examples below reproduce compatibility issues with the binary extension of
+rbmi. Run the chunks in order with that branch installed. Two identical completed
+imputations isolate utility behavior and give zero between-imputation variance.
+The binary companions also exercise missing outcomes and MCMC diagnostics, using
+20 retained samples and two chains. Those short runs require convergence checks
+before inferential use. High-missingness and many-visit MCMC behavior remains
+unverified.
 
-## Native logistic parameter names in reporting helpers
+```{r setup}
+knitr::opts_chunk$set(error = FALSE)
+library(rbmi)
+library(rbmiUtils)
+set.seed(900)
+complete <- expand.grid(
+  visit = factor(c("Week_4", "Week_8")), id = 1:60
+)
+complete$id <- factor(complete$id)
+complete$group <- factor(rep(rep(c("Placebo", "Active", "Third"), each = 20), each = 2),
+                         levels = c("Placebo", "Active", "Third"))
+complete$outcome <- rbinom(nrow(complete), 1, .5)
+vars <- set_vars(subjid = "id")
+method <- method_bayes(n_samples = 2)
+stacked <- rbind(transform(complete, IMPID = "1"),
+                 transform(complete, IMPID = "2"))
+pooled <- pool(analyse_mi_data(stacked, vars = vars, method = method,
+                             fun = binary_logistic))
+expected_error <- function(expr) {
+  message <- tryCatch({ force(expr); NULL }, error = conditionMessage)
+  stopifnot(is.character(message), length(message) == 1)
+  cat(message, "\n")
+}
+```
+
+
+## Metadata and reporting scale
+
+Direct `analyse()` followed by `pool()` reports odds ratios. The stacked
+`analyse_mi_data()` route reports log odds ratios and drops contrast and visit
+metadata. This can silently change reporting units. Use the direct
+`analyse(imp, fun = binary_logistic, vars = vars)` route for native odds-ratio
+reporting.
+
+Required change in `R/analyse_mi_data.R`, at the call to `as_analysis2()`.
+Preserve the per-parameter metadata when constructing the analysis object.
+The existing [direct comparison](analyse2-binary.html) verifies equal underlying
+estimates. This smaller reprex demonstrates that requesting the default reporting
+scale and original scale gives identical output after using the utility route.
+
+```{r metadata-reprex}
+print(as.data.frame(pooled))
+stopifnot(isTRUE(all.equal(as.data.frame(pooled),
+                         as.data.frame(pooled, scale = "original"))))
+stopifnot(!"group_level_1" %in% names(as.data.frame(pooled)))
+```
+
+## Native logistic reporting fails
 
 `tidy_pool_obj()` parses parameter names beginning with `trt` or `lsm`.
-Native `binary_logistic()` uses `log_odds_ratio_<visit>`, which falls outside
-that parser. Check parameter classification before using `efficacy_table()` or
-`plot_forest()`. Native odds ratios also require a null value of one for plots.
-The binary pipeline uses `as.data.frame()` for native logistic results.
-The derived endpoint companion exercises the utility g-computation reporting path.
+Native `binary_logistic()` uses `log_odds_ratio_<visit>`, leaving the parameter
+type and visit unclassified. Use the native pooled data frame for logistic
+results until the reporting helpers support these names.
 
-## Validation does not enforce the binary domain
+Required change in `R/tidiers.R`, at `separate_wider_regex()`.
+Classify native contrast parameters using their metadata and retain their visit.
+The missing classification propagates into the efficacy table filter.
 
-`validate_data()` checks that outcomes are numeric, without an outcome-family
-argument. Numeric values such as 2 pass this check. Explicitly require observed
-values to belong to `c(0, 1)` before calling binary `draws()`.
+```{r reporting-reprex}
+tidy <- tidy_pool_obj(pooled)
+print(tidy)
+stopifnot(all(is.na(tidy$parameter_type)), all(is.na(tidy$visit)))
+if (requireNamespace("gt", quietly = TRUE)) {
+  expected_error(efficacy_table(pooled))
+}
+```
 
-## Stress checks and limits
+## Binary-domain validation gap
 
-The six binary companions exercise missing binary observations, factor visit order,
-stacked analysis, direct analysis comparison, storage reconstruction, sustained
-response derivation and latent-model diagnostics. Seeds are fixed. The runs use
-20 retained samples and two chains for integration checks. Their convergence
-warnings must be assessed before using results for inference.
+This is a limitation of the family-independent validation API. Add an explicit
+binary-domain check in binary workflows. The core binary model rejects invalid
+values later, after utility validation has succeeded.
 
-The storage companion verifies every reconstructed binary outcome. Empty reduced
-data require special care because the set of imputation identifiers cannot be
-recovered from its rows. Preserve the number of imputations separately.
+```{r validation-reprex}
+invalid <- complete
+invalid$outcome[1] <- 2
+stopifnot(isTRUE(validate_data(invalid, vars)))
+stopifnot(!all(na.omit(invalid$outcome) %in% c(0, 1)))
+expected_error(draws(invalid, vars = vars, outcome = "binary",
+                     method = method, quiet = TRUE))
+```
 
-## Factor subject IDs fail storage round trip
+## Storage rejects original factor IDs
 
-With the factor IDs required for `draws()`, `get_imputed_data()` returns character
-IDs. Passing the original factor-ID data to `expand_imputed_data()` fails its
-column-type integrity check with `id (expected character, got factor)`.
-The storage companion makes a copy of the original data with character IDs
-before reduction and expansion. Preserve factors in the model input.
+`draws()` uses factor subject IDs, while `get_imputed_data()` returns character
+IDs. Passing the original factor-ID data to expansion fails its integrity check.
+Convert IDs in a copy of the original data to character before reduction and
+expansion, as in the [storage companion](efficient-storage-binary.html).
+
+Required change in `R/imputation_storage.R`, at the column-type integrity check.
+Reconcile the extractor's character IDs with the original factor IDs.
+
+```{r factor-storage-reprex}
+original <- complete
+original$outcome[c(2, 10)] <- NA_integer_
+extracted <- stacked
+extracted$id <- as.character(extracted$id)
+reduced <- reduce_imputed_data(extracted, original, vars)
+expected_error(expand_imputed_data(reduced, original, vars))
+original$id <- as.character(original$id)
+reduced <- reduce_imputed_data(extracted, original, vars)
+restored <- expand_imputed_data(reduced, original, vars)
+stopifnot(nrow(restored) == nrow(extracted))
+```
+
+## Complete-data storage loses imputation multiplicity
+
+Required change in `R/imputation_storage.R`, in the empty-reduced-data branch.
+The reducer stores `n_imps` in metadata, but the expander returns one imputation.
+This also prevents analysis with the original method's expected sample count.
+This affects continuous and binary workflows.
+
+```{r empty-storage-reprex}
+extracted <- stacked
+extracted$id <- as.character(extracted$id)
+original_complete <- complete
+original_complete$id <- as.character(original_complete$id)
+empty <- reduce_imputed_data(extracted, original_complete, vars)
+expanded <- expand_imputed_data(empty, original_complete, vars)
+stopifnot(nrow(empty) == 0, length(unique(expanded$IMPID)) == 1)
+expected_error(analyse_mi_data(expanded, vars = vars, method = method,
+                               fun = binary_logistic))
+```
+
+Preserve all imputation identifiers in the empty-data path. Until corrected,
+retain the complete stacked data when reduction would return zero rows.
+
+## G-computation truncates visits containing underscores
+
+Required change in `R/tidiers.R`, at `sub("^.*_", "", remainder)`.
+Treatment rows lose the `Week_` prefix, while arm mean rows keep it. Tables and
+plots can consequently associate comparisons with different visits from the
+corresponding arm estimates. This affects binary analyses with ordinary numeric
+zero/one responses and three arms, even with complete data.
+
+```{r underscore-visit-reprex}
+gcomp <- pool(analyse_mi_data(stacked, vars = vars, method = method,
+                             fun = gcomp_responder_multi,
+                             reference_levels = "Placebo"))
+gcomp_tidy <- tidy_pool_obj(gcomp)
+print(gcomp_tidy[, c("parameter", "visit")])
+comparison_visits <- gcomp_tidy$visit[gcomp_tidy$parameter_type == "trt"]
+mean_visits <- gcomp_tidy$visit[gcomp_tidy$parameter_type == "lsm"]
+stopifnot(setequal(comparison_visits, c("4", "8")),
+          setequal(mean_visits, c("Week_4", "Week_8")))
+```
+
+Use visit labels without underscores as a workaround. Preserve full visit names
+through explicit metadata when correcting the parser.
+
+## Storage rejects equivalent integer and double binary values
+
+Required change in `R/imputation_storage.R`, at its strict type check.
+Assigning `NA_real_` to an integer binary outcome promotes the original column to
+double. A completed dataset with integer zero/one values then fails expansion.
+Normalize the outcome storage type in both datasets before reducing.
+
+```{r numeric-storage-reprex}
+double_original <- complete
+double_original$id <- as.character(double_original$id)
+double_original$outcome[c(2, 10)] <- NA_real_
+double_original$outcome <- as.numeric(double_original$outcome)
+integer_completed <- stacked
+integer_completed$id <- as.character(integer_completed$id)
+stopifnot(is.integer(integer_completed$outcome))
+type_reduced <- reduce_imputed_data(integer_completed, double_original, vars)
+expected_error(expand_imputed_data(type_reduced, double_original, vars))
+integer_completed$outcome <- as.numeric(integer_completed$outcome)
+type_reduced <- reduce_imputed_data(integer_completed, double_original, vars)
+type_restored <- expand_imputed_data(type_reduced, double_original, vars)
+stopifnot(nrow(type_restored) == nrow(integer_completed))
+```

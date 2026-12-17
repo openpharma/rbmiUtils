@@ -47,3 +47,31 @@ stopifnot(isTRUE(all.equal(
 ```
 The stacked-data route should preserve the estimates and reporting scale of the
 direct route. See [compatibility issues](binary-issues.html) for checks.
+
+## Sparse outcomes and Firth regression
+
+A treatment arm with no observed failures causes the maximum-likelihood binary
+analysis to reject the completed dataset. Use a wrapper to pass the logistic
+fitting method because `analyse_mi_data()` already uses `method` for the
+imputation method object.
+
+```{r separation}
+sparse <- full
+sparse$outcome[sparse$group == "Active"] <- 1
+ml_error <- tryCatch({
+  analyse_mi_data(sparse, vars = vars, method = method, fun = binary_logistic)
+  NULL
+}, error = conditionMessage)
+stopifnot(is.character(ml_error))
+cat(ml_error, "\n")
+firth_analysis <- function(data, vars, ...) {
+  binary_logistic(data, vars, method = "firth", ...)
+}
+firth <- pool(analyse_mi_data(sparse, vars = vars, method = method,
+                             fun = firth_analysis))
+stopifnot(all(is.finite(as.data.frame(firth)$est)))
+as.data.frame(firth)
+```
+
+This checks a supported sparse-data recovery. The stacked-route metadata issue
+also applies to the Firth results.

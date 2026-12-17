@@ -39,7 +39,13 @@ ana <- analyse_mi_data(full, vars = vars, method = method,
 pooled <- pool(ana)
 as.data.frame(pooled)
 ```
-The native pooled data frame supplies odds ratios and their confidence limits.
-Use `as.data.frame(pooled, scale = "original")` for log odds ratios.
+The stacked route above currently reports log odds ratios because it loses binary
+metadata. For odds ratios with contrast labels, use the direct route below.
+
+```{r native-reporting}
+native <- pool(analyse(imp, fun = binary_logistic, vars = vars))
+as.data.frame(native)
+as.data.frame(native, scale = "original")
+```
 For marginal risk differences and reporting through utility helpers use the
 [g-computation example](deriving-endpoints-binary.html).
