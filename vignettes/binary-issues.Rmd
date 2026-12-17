@@ -1,0 +1,54 @@
+---
+title: "Binary compatibility issues"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Binary compatibility issues}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+## Analysis metadata lost in the stacked-data route
+
+The [analysis comparison](analyse2-binary.html) reproduces this issue with
+20 imputations of 100 subjects at two visits. Direct `analyse()` followed by
+`pool()` reports odds ratios. `analyse_mi_data()` followed by `pool()` reports
+log odds ratios and drops contrast and visit metadata. This can silently change
+reporting units. The underlying log odds estimates agree. Use the direct
+`analyse(imp, fun = binary_logistic, vars = vars)` route when native odds-ratio
+reporting is required. Utility construction of the analysis object needs to
+preserve the binary analysis metadata.
+
+## Native logistic parameter names in reporting helpers
+
+`tidy_pool_obj()` parses parameter names beginning with `trt` or `lsm`.
+Native `binary_logistic()` uses `log_odds_ratio_<visit>`, which falls outside
+that parser. Check parameter classification before using `efficacy_table()` or
+`plot_forest()`. Native odds ratios also require a null value of one for plots.
+The binary pipeline uses `as.data.frame()` for native logistic results.
+The derived endpoint companion exercises the utility g-computation reporting path.
+
+## Validation does not enforce the binary domain
+
+`validate_data()` checks that outcomes are numeric, without an outcome-family
+argument. Numeric values such as 2 pass this check. Explicitly require observed
+values to belong to `c(0, 1)` before calling binary `draws()`.
+
+## Stress checks and limits
+
+The six binary companions exercise missing binary observations, factor visit order,
+stacked analysis, direct analysis comparison, storage reconstruction, sustained
+response derivation and latent-model diagnostics. Seeds are fixed. The runs use
+20 retained samples and two chains for integration checks. Their convergence
+warnings must be assessed before using results for inference.
+
+The storage companion verifies every reconstructed binary outcome. Empty reduced
+data require special care because the set of imputation identifiers cannot be
+recovered from its rows. Preserve the number of imputations separately.
+
+## Factor subject IDs fail storage round trip
+
+With the factor IDs required for `draws()`, `get_imputed_data()` returns character
+IDs. Passing the original factor-ID data to `expand_imputed_data()` fails its
+column-type integrity check with `id (expected character, got factor)`.
+The storage companion makes a copy of the original data with character IDs
+before reduction and expansion. Preserve factors in the model input.

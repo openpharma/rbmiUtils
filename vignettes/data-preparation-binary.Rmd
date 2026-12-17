@@ -1,0 +1,42 @@
+---
+title: "Data Preparation with binary outcomes"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Data Preparation with binary outcomes}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Companion to [data-preparation](data-preparation.html), using the binary extension of rbmi.
+
+```{r setup}
+knitr::opts_chunk$set(error = FALSE)
+library(rbmi)
+library(rbmiUtils)
+set.seed(710)
+dat <- expand.grid(visit = factor(c("Week 4", "Week 8"),
+                                  levels = c("Week 4", "Week 8")), id = 1:100)
+dat$id <- factor(dat$id)
+dat$group <- factor(rep(rep(c("Placebo", "Active"), each = 50), each = 2),
+                    levels = c("Placebo", "Active"))
+dat$outcome <- rbinom(nrow(dat), 1, ifelse(dat$group == "Active", .65, .4))
+dat$outcome[sample(nrow(dat), 35)] <- NA_real_
+vars <- set_vars(subjid = "id")
+method <- method_bayes(n_samples = 20,
+    control = control_bayes(warmup = 200, chains = 2, seed = 711))
+```
+
+Numeric zero and one encode observed outcomes. Keep scheduled missing rows.
+Validation checks structure. Check the binary domain explicitly as well.
+
+```{r preparation}
+validate_data(dat, vars)
+stopifnot(all(na.omit(dat$outcome) %in% c(0, 1)))
+summarise_missingness(dat, vars)
+dat$DISCFL <- ifelse(as.integer(dat$id) %% 10 == 0 & dat$visit == "Week 8", "Y", "N")
+ice <- prepare_data_ice(dat, vars, ice_col = "DISCFL", strategy = "CIR")
+validate_data(dat, vars, ice)
+print(ice)
+```
+Use `data_ice = ice` in `draws()` and map Active to Placebo in `impute()`
+for CIR. The flag identifies the first affected visit, including observed outcomes.

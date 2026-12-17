@@ -1,0 +1,49 @@
+---
+title: "Analyse2 with binary outcomes"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Analyse2 with binary outcomes}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Companion to [analyse2](analyse2.html), using the binary extension of rbmi.
+
+```{r setup}
+knitr::opts_chunk$set(error = FALSE)
+library(rbmi)
+library(rbmiUtils)
+set.seed(710)
+dat <- expand.grid(visit = factor(c("Week 4", "Week 8"),
+                                  levels = c("Week 4", "Week 8")), id = 1:100)
+dat$id <- factor(dat$id)
+dat$group <- factor(rep(rep(c("Placebo", "Active"), each = 50), each = 2),
+                    levels = c("Placebo", "Active"))
+dat$outcome <- rbinom(nrow(dat), 1, ifelse(dat$group == "Active", .65, .4))
+dat$outcome[sample(nrow(dat), 35)] <- NA_real_
+vars <- set_vars(subjid = "id")
+method <- method_bayes(n_samples = 20,
+    control = control_bayes(warmup = 200, chains = 2, seed = 711))
+```
+
+```{r imputation}
+fit <- draws(dat, vars = set_vars(subjid = "id", covariates = "group * visit"),
+             outcome = "binary", method = method, quiet = TRUE)
+set.seed(712)
+imp <- impute(fit)
+full <- get_imputed_data(imp)
+```
+```{r analysis}
+ana <- analyse_mi_data(full, vars = vars, method = method,
+                       fun = binary_logistic)
+pooled <- pool(ana)
+as.data.frame(pooled)
+```
+```{r compare}
+direct <- pool(analyse(imp, fun = binary_logistic, vars = vars))
+print(as.data.frame(direct))
+stopifnot(isTRUE(all.equal(
+  as.data.frame(direct, scale = "original")$est, as.data.frame(pooled)$est)))
+```
+The stacked-data route should preserve the estimates and reporting scale of the
+direct route. See [compatibility issues](binary-issues.html) for checks.
