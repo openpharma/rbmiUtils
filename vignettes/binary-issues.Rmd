@@ -17,6 +17,10 @@ The binary companions also exercise missing outcomes and MCMC diagnostics, using
 before inferential use. High-missingness and many-visit MCMC behavior remains
 unchecked.
 
+Fix complexity estimates include implementation and regression coverage: Small
+means a localized change, Medium means coordinated changes to metadata, APIs, or
+type handling, and Large means a substantial redesign.
+
 ```{r setup}
 knitr::opts_chunk$set(error = FALSE)
 library(rbmi)
@@ -45,6 +49,10 @@ expected_error <- function(expr) {
 
 ## Metadata and reporting scale
 
+**Fix complexity: Medium.** Carry parameter metadata through analysis construction
+and pooling, checking both reporting scales and compatibility with existing
+analysis functions.
+
 Direct `analyse()` followed by `pool()` reports odds ratios. The stacked
 `analyse_mi_data()` route reports log odds ratios and drops contrast and visit
 metadata. This can silently change reporting units. Use the direct
@@ -68,6 +76,10 @@ stopifnot(!"group_level_1" %in% names(as.data.frame(pooled)))
 
 ## Native logistic reporting fails
 
+**Fix complexity: Medium.** Extend classification and table handling to use native
+contrast metadata, with coverage for both logistic and existing parameter names.
+This depends on preserving metadata in the utility analysis route above.
+
 `tidy_pool_obj()` parses parameter names beginning with `trt` or `lsm`.
 Native `binary_logistic()` uses `log_odds_ratio_<visit>`, leaving the parameter
 type and visit unclassified. Use the native pooled data frame for logistic
@@ -90,6 +102,10 @@ if (requireNamespace("gt", quietly = TRUE)) {
 
 ## Binary-domain validation gap
 
+**Fix complexity: Small.** Add an explicit binary-workflow check for nonmissing
+zero/one outcomes, with coverage for invalid values and missing outcomes. This
+assumes the family-independent validation API remains unchanged.
+
 This is a limitation of the family-independent validation API. Add an explicit
 binary-domain check in binary workflows. The core binary model rejects invalid
 values later, after utility validation has succeeded.
@@ -107,6 +123,9 @@ expected_error(draws(invalid, vars = vars, outcome = "binary",
 ```
 
 ## Storage rejects original factor IDs
+
+**Fix complexity: Medium.** Reconcile factor and character IDs during reconstruction
+and integrity checking while preserving ID values and relevant attributes.
 
 `draws()` uses factor subject IDs, while `get_imputed_data()` returns character
 IDs. Passing the original factor-ID data to expansion fails its integrity check.
@@ -135,6 +154,10 @@ stopifnot(nrow(restored) == nrow(extracted))
 
 ## Complete-data storage loses imputation multiplicity
 
+**Fix complexity: Small.** Store imputation identifiers before the reducer's empty-data
+return and use them to reconstruct every imputation, with an empty-data round-trip
+regression check.
+
 The reducer stores `n_imps` in metadata, but the expander returns one imputation.
 This also prevents analysis with the original method's expected sample count.
 This affects continuous and binary workflows.
@@ -159,6 +182,10 @@ expected_error(analyse_mi_data(expanded, vars = vars, method = method,
 ```
 
 ## G-computation truncates visits containing underscores
+
+**Fix complexity: Medium.** Preserve visit metadata through G-computation, analysis,
+and tidying rather than inferring ambiguous names, while retaining support for
+existing outputs.
 
 Treatment rows lose the `Week_` prefix, while least square mean rows keep it. Tables and
 plots can consequently associate comparisons with different visits from the
@@ -186,6 +213,10 @@ Required change in `R/tidiers.R`, at `sub("^.*_", "", remainder)`:
 Preserve full visit names through explicit metadata when correcting the parser.
 
 ## Storage rejects equivalent integer and double binary values
+
+**Fix complexity: Medium.** Define lossless integer/double normalization for outcomes
+and apply it consistently during reconstruction and integrity checking, with
+coverage that incompatible types still fail.
 
 Assigning `NA_real_` to an integer binary outcome promotes the original column to
 double. A completed dataset with integer zero/one values then fails expansion.
