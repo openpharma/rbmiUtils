@@ -9,12 +9,13 @@ vignette: >
 
 
 The examples below reproduce compatibility issues with the binary extension of
-rbmi. Run the chunks in order with that branch installed. Two identical completed
+`rbmi` (using the branch `559-binary-stan-fixes`). 
+Run the chunks in order with that branch installed. Two identical completed
 imputations isolate utility behavior and give zero between-imputation variance.
 The binary companions also exercise missing outcomes and MCMC diagnostics, using
 20 retained samples and two chains. Those short runs require convergence checks
 before inferential use. High-missingness and many-visit MCMC behavior remains
-unverified.
+unchecked.
 
 ```{r setup}
 knitr::opts_chunk$set(error = FALSE)
@@ -32,8 +33,8 @@ vars <- set_vars(subjid = "id")
 method <- method_bayes(n_samples = 2)
 stacked <- rbind(transform(complete, IMPID = "1"),
                  transform(complete, IMPID = "2"))
-pooled <- pool(analyse_mi_data(stacked, vars = vars, method = method,
-                             fun = binary_logistic))
+pooled <- analyse_mi_data(stacked, vars = vars, method = method,
+                             fun = binary_logistic) |> pool()
 expected_error <- function(expr) {
   message <- tryCatch({ force(expr); NULL }, error = conditionMessage)
   stopifnot(is.character(message), length(message) == 1)
@@ -50,11 +51,13 @@ metadata. This can silently change reporting units. Use the direct
 `analyse(imp, fun = binary_logistic, vars = vars)` route for native odds-ratio
 reporting.
 
-Required change in `R/analyse_mi_data.R`, at the call to `as_analysis2()`.
+Required change in `R/analyse_mi_data.R`, at the call to `as_analysis2()`:
 Preserve the per-parameter metadata when constructing the analysis object.
 The existing [direct comparison](analyse2-binary.html) verifies equal underlying
-estimates. This smaller reprex demonstrates that requesting the default reporting
-scale and original scale gives identical output after using the utility route.
+estimates. 
+
+This smaller reprex demonstrates that requesting the default reporting
+scale and original scale gives identical output after using the utility route:
 
 ```{r metadata-reprex}
 print(as.data.frame(pooled))
@@ -70,9 +73,11 @@ Native `binary_logistic()` uses `log_odds_ratio_<visit>`, leaving the parameter
 type and visit unclassified. Use the native pooled data frame for logistic
 results until the reporting helpers support these names.
 
-Required change in `R/tidiers.R`, at `separate_wider_regex()`.
+Required change in `R/tidiers.R`, at `separate_wider_regex()`:
 Classify native contrast parameters using their metadata and retain their visit.
-The missing classification propagates into the efficacy table filter.
+
+Reprex shows that the missing classification propagates into the efficacy table 
+filter `efficacy_table()` as well:
 
 ```{r reporting-reprex}
 tidy <- tidy_pool_obj(pooled)
@@ -89,9 +94,12 @@ This is a limitation of the family-independent validation API. Add an explicit
 binary-domain check in binary workflows. The core binary model rejects invalid
 values later, after utility validation has succeeded.
 
+Reprex showing that the binary-domain validation gap allows invalid outcome values 
+to pass the initial utility validation but fails during model fitting:
+
 ```{r validation-reprex}
 invalid <- complete
-invalid$outcome[1] <- 2
+invalid$outcome[1] <- 2 # Insert an invalid outcome (not 0 or 1)
 stopifnot(isTRUE(validate_data(invalid, vars)))
 stopifnot(!all(na.omit(invalid$outcome) %in% c(0, 1)))
 expected_error(draws(invalid, vars = vars, outcome = "binary",
@@ -105,8 +113,10 @@ IDs. Passing the original factor-ID data to expansion fails its integrity check.
 Convert IDs in a copy of the original data to character before reduction and
 expansion, as in the [storage companion](efficient-storage-binary.html).
 
-Required change in `R/imputation_storage.R`, at the column-type integrity check.
+Required change in `R/imputation_storage.R`, at the column-type integrity check:
 Reconcile the extractor's character IDs with the original factor IDs.
+
+Reprex showing that the storage rejects original factor IDs:
 
 ```{r factor-storage-reprex}
 original <- complete
@@ -114,7 +124,9 @@ original$outcome[c(2, 10)] <- NA_integer_
 extracted <- stacked
 extracted$id <- as.character(extracted$id)
 reduced <- reduce_imputed_data(extracted, original, vars)
+# Fails because expected character, got factor:
 expected_error(expand_imputed_data(reduced, original, vars))
+# Convert original IDs to character to satisfy the integrity check:
 original$id <- as.character(original$id)
 reduced <- reduce_imputed_data(extracted, original, vars)
 restored <- expand_imputed_data(reduced, original, vars)
@@ -123,38 +135,45 @@ stopifnot(nrow(restored) == nrow(extracted))
 
 ## Complete-data storage loses imputation multiplicity
 
-Required change in `R/imputation_storage.R`, in the empty-reduced-data branch.
 The reducer stores `n_imps` in metadata, but the expander returns one imputation.
 This also prevents analysis with the original method's expected sample count.
 This affects continuous and binary workflows.
 
+Required change in `R/imputation_storage.R`:
+Preserve all imputation identifiers in the empty-data path. Until corrected,
+retain the complete stacked data when reduction would return zero rows.
+
+Reprex showing that complete-data storage loses imputation multiplicity:
+
 ```{r empty-storage-reprex}
-extracted <- stacked
+extracted <- stacked # has 2 imputations
 extracted$id <- as.character(extracted$id)
 original_complete <- complete
 original_complete$id <- as.character(original_complete$id)
 empty <- reduce_imputed_data(extracted, original_complete, vars)
 expanded <- expand_imputed_data(empty, original_complete, vars)
 stopifnot(nrow(empty) == 0, length(unique(expanded$IMPID)) == 1)
+# This fails now because we need at least 2 imputations:
 expected_error(analyse_mi_data(expanded, vars = vars, method = method,
                                fun = binary_logistic))
 ```
 
-Preserve all imputation identifiers in the empty-data path. Until corrected,
-retain the complete stacked data when reduction would return zero rows.
-
 ## G-computation truncates visits containing underscores
 
-Required change in `R/tidiers.R`, at `sub("^.*_", "", remainder)`.
-Treatment rows lose the `Week_` prefix, while arm mean rows keep it. Tables and
+Treatment rows lose the `Week_` prefix, while least square mean rows keep it. Tables and
 plots can consequently associate comparisons with different visits from the
 corresponding arm estimates. This affects binary analyses with ordinary numeric
 zero/one responses and three arms, even with complete data.
 
+Use visit labels without underscores as a workaround. 
+
+Reprex:
+
 ```{r underscore-visit-reprex}
-gcomp <- pool(analyse_mi_data(stacked, vars = vars, method = method,
+gcomp <- analyse_mi_data(stacked, vars = vars, method = method,
                              fun = gcomp_responder_multi,
-                             reference_levels = "Placebo"))
+                             reference_levels = "Placebo") |> 
+        pool()
 gcomp_tidy <- tidy_pool_obj(gcomp)
 print(gcomp_tidy[, c("parameter", "visit")])
 comparison_visits <- gcomp_tidy$visit[gcomp_tidy$parameter_type == "trt"]
@@ -163,15 +182,18 @@ stopifnot(setequal(comparison_visits, c("4", "8")),
           setequal(mean_visits, c("Week_4", "Week_8")))
 ```
 
-Use visit labels without underscores as a workaround. Preserve full visit names
-through explicit metadata when correcting the parser.
+Required change in `R/tidiers.R`, at `sub("^.*_", "", remainder)`:
+Preserve full visit names through explicit metadata when correcting the parser.
 
 ## Storage rejects equivalent integer and double binary values
 
-Required change in `R/imputation_storage.R`, at its strict type check.
 Assigning `NA_real_` to an integer binary outcome promotes the original column to
 double. A completed dataset with integer zero/one values then fails expansion.
 Normalize the outcome storage type in both datasets before reducing.
+
+Required change in `R/imputation_storage.R`, at its strict type check.
+
+Reprex:
 
 ```{r numeric-storage-reprex}
 double_original <- complete
